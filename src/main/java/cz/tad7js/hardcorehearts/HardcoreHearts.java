@@ -45,7 +45,6 @@ public final class HardcoreHearts implements ModInitializer {
             double nextMaxHealth = Math.max(MIN_MAX_HEALTH, maxHealth.getBaseValue() - HEART_POINTS);
             maxHealth.setBaseValue(nextMaxHealth);
             player.setHealth((float) nextMaxHealth);
-            player.clearStatusEffects();
 
             ServerWorld destination = server.getOverworld();
             BlockPos destinationPos = destination.getSpawnPos();
@@ -69,7 +68,6 @@ public final class HardcoreHearts implements ModInitializer {
                     0.0F);
             player.setHealth((float) nextMaxHealth);
             player.setVelocity(0.0, 0.0, 0.0);
-            player.velocityModified = true;
             player.sendMessage(net.minecraft.text.Text.literal(
                     "Hardcore Hearts: ztratil jsi 1 srdicko. Zbyva " + (int) (nextMaxHealth / 2.0) + "."),
                     false);
