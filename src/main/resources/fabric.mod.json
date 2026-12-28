@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "hardcore_hearts",
+  "version": "${version}",
+  "name": "Hardcore Hearts",
+  "description": "Automatic Hardcore revival with heart loss and enchanted golden apple restoration.",
+  "authors": ["Tad7js"],
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "cz.tad7js.hardcorehearts.HardcoreHearts"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "26.4.1",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}
