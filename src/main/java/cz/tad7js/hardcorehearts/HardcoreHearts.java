@@ -4,16 +4,19 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
-import net.minecraft.entity.attribute.EntityAttributeInstance;
-import net.minecraft.entity.attribute.EntityAttributes;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.network.ServerPlayerEntity;
-import net.minecraft.server.world.ServerWorld;
-import net.minecraft.text.Text;
-import net.minecraft.util.TypedActionResult;
-import net.minecraft.util.math.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -28,71 +31,64 @@ public final class HardcoreHearts implements ModInitializer {
 
     @Override
     public void onInitialize() {
-        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, damageSource, damageAmount) -> {
-            if (!(entity instanceof ServerPlayerEntity player)) {
-                return true;
-            }
+        ServerLivingEntityEvents.ALLOW_DEATH.register((LivingEntity entity, net.minecraft.world.damagesource.DamageSource source, float amount) -> {
+            if (!(entity instanceof ServerPlayer player)) return true;
 
             MinecraftServer server = player.getServer();
-            if (server == null || !server.isHardcore()) {
-                return true;
-            }
+            if (server == null || !server.isHardcore()) return true;
 
-            EntityAttributeInstance maxHealth = player.getAttributeInstance(EntityAttributes.MAX_HEALTH);
-            if (maxHealth == null) {
-                return true;
-            }
+            AttributeInstance maxHealth = player.getAttribute(Attributes.MAX_HEALTH);
+            if (maxHealth == null) return true;
 
-            // Cancel vanilla death so inventory, armor, XP, Ender Chest and effects remain untouched.
+            // Cancel vanilla death. This keeps the same player entity and all inventory/ender chest data.
             double nextMaxHealth = Math.max(MIN_MAX_HEALTH, maxHealth.getBaseValue() - HEART_POINTS);
             maxHealth.setBaseValue(nextMaxHealth);
 
-            ServerWorld destination = server.getOverworld();
-            BlockPos destinationPos = destination.getSpawnPos();
-            float yaw = player.getYaw();
+            ServerLevel destination = server.overworld();
+            BlockPos destinationPos = destination.getSharedSpawnPos();
+            float yaw = player.getYRot();
 
-            // Use the player's saved respawn point (bed/anchor) when present.
-            BlockPos respawnPos = player.getSpawnPointPosition();
-            if (respawnPos != null && player.getSpawnPointDimension() != null) {
-                ServerWorld respawnWorld = server.getWorld(player.getSpawnPointDimension());
-                if (respawnWorld != null) {
-                    destination = respawnWorld;
+            // Prefer the player's saved bed/respawn-anchor location.
+            BlockPos respawnPos = player.getRespawnPosition();
+            if (respawnPos != null && player.getRespawnDimension() != null) {
+                ServerLevel respawnLevel = server.getLevel(player.getRespawnDimension());
+                if (respawnLevel != null) {
+                    destination = respawnLevel;
                     destinationPos = respawnPos;
-                    yaw = player.getSpawnAngle();
+                    yaw = player.getRespawnAngle();
                 }
             }
 
-            player.teleport(destination,
+            player.teleportTo(destination,
                     destinationPos.getX() + 0.5,
                     destinationPos.getY() + 1.0,
-                    destinationPos.getZ() + 0.5,
-                    yaw,
-                    0.0F);
-            player.setVelocity(0.0, 0.0, 0.0);
+                    destinationPos.getZ() + 0.5);
+            player.setYRot(yaw);
+            player.setXRot(0.0F);
+            player.setDeltaMovement(0.0, 0.0, 0.0);
             player.setHealth((float) nextMaxHealth);
-            player.sendMessage(Text.literal(
+            player.sendSystemMessage(Component.literal(
                     "Hardcore Hearts: ztratil jsi 1 srdicko. Zbyva "
-                            + (int) (nextMaxHealth / 2.0) + "."), false);
+                            + (int) (nextMaxHealth / 2.0) + "."));
             return false;
         });
 
         UseItemCallback.EVENT.register((player, world, hand) -> {
-            ItemStack stack = player.getStackInHand(hand);
-            if (!world.isClient && player instanceof ServerPlayerEntity serverPlayer
+            ItemStack stack = player.getItemInHand(hand);
+            if (!world.isClientSide && player instanceof ServerPlayer serverPlayer
                     && serverPlayer.getServer() != null
                     && serverPlayer.getServer().isHardcore()
-                    && stack.isOf(Items.ENCHANTED_GOLDEN_APPLE)) {
+                    && stack.is(Items.ENCHANTED_GOLDEN_APPLE)) {
                 PENDING_APPLES.add(new PendingApple(serverPlayer, stack, stack.getCount()));
             }
-            return TypedActionResult.pass(stack);
+            return InteractionResult.PASS;
         });
 
-        // Eating takes several ticks. Keep the pending record until the stack is actually consumed.
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             Iterator<PendingApple> iterator = PENDING_APPLES.iterator();
             while (iterator.hasNext()) {
                 PendingApple pending = iterator.next();
-                ServerPlayerEntity player = pending.player;
+                ServerPlayer player = pending.player;
 
                 if (player.isRemoved() || player.getServer() != server) {
                     iterator.remove();
@@ -100,20 +96,18 @@ public final class HardcoreHearts implements ModInitializer {
                 }
 
                 if (pending.stack.getCount() < pending.countBefore) {
-                    EntityAttributeInstance maxHealth =
-                            player.getAttributeInstance(EntityAttributes.MAX_HEALTH);
+                    AttributeInstance maxHealth = player.getAttribute(Attributes.MAX_HEALTH);
                     if (maxHealth != null) {
                         double restoredMax = Math.min(DEFAULT_MAX_HEALTH,
                                 maxHealth.getBaseValue() + HEART_POINTS);
                         maxHealth.setBaseValue(restoredMax);
                         player.setHealth((float) Math.min(restoredMax,
                                 player.getHealth() + HEART_POINTS));
-                        player.sendMessage(Text.literal(
-                                "Hardcore Hearts: enchanted golden apple ti vratilo 1 srdicko."), true);
+                        player.sendSystemMessage(Component.literal(
+                                "Hardcore Hearts: enchanted golden apple ti vratilo 1 srdicko."));
                     }
                     iterator.remove();
                 } else if (--pending.ticksRemaining <= 0) {
-                    // The player stopped eating or switched away; do not grant a heart.
                     iterator.remove();
                 }
             }
@@ -121,12 +115,12 @@ public final class HardcoreHearts implements ModInitializer {
     }
 
     private static final class PendingApple {
-        private final ServerPlayerEntity player;
+        private final ServerPlayer player;
         private final ItemStack stack;
         private final int countBefore;
         private int ticksRemaining = APPLE_TIMEOUT_TICKS;
 
-        private PendingApple(ServerPlayerEntity player, ItemStack stack, int countBefore) {
+        private PendingApple(ServerPlayer player, ItemStack stack, int countBefore) {
             this.player = player;
             this.stack = stack;
             this.countBefore = countBefore;
